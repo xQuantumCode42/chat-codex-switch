@@ -12,12 +12,12 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Chat Codex Switch")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
 
 internal static class Program
 {
-    internal const string Version = "0.1.0";
+    internal const string Version = "0.2.0";
     internal static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     internal static string UserRoot;
     internal static string Assets;
@@ -53,7 +53,7 @@ internal static class Program
                 }
             }
             bool created;
-            using (var mutex = new Mutex(true, "Local\\ChatCodexSwitch-0.1.0", out created))
+            using (var mutex = new Mutex(true, "Local\\ChatCodexSwitch-0.2.0", out created))
             {
                 if (!created) { MessageBox.Show("Chat Codex Switch 已在執行中，請使用原本的視窗。", "Chat Codex Switch"); return 0; }
                 ExtractAssets();
@@ -111,6 +111,7 @@ internal static class Program
     {
         var info = new ProcessStartInfo(Path.Combine(Assets, "node.exe"));
         info.Arguments = Quote(Path.Combine(Assets, "worker.mjs")) + (String.IsNullOrWhiteSpace(project) ? "" : " --project " + Quote(project)) + " --parent " + Process.GetCurrentProcess().Id + " " + mode;
+        info.Arguments += " --settings " + Quote(Path.Combine(UserRoot, "connection.json"));
         info.WorkingDirectory = Assets;
         info.UseShellExecute = false; info.CreateNoWindow = true;
         info.RedirectStandardInput = true; info.RedirectStandardOutput = true; info.RedirectStandardError = true;
@@ -129,6 +130,8 @@ internal sealed class MainForm : Form
     private readonly Button start = new Button();
     private readonly Button stop = new Button();
     private readonly Button copy = new Button();
+    private readonly Button setup = new Button();
+    private readonly Button confirm = new Button();
     private Process worker;
     private ChildJob job;
     private bool closing;
@@ -158,16 +161,19 @@ internal sealed class MainForm : Form
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         start.Text = "啟動"; start.Size = new Size(104, 34); start.Click += StartWorker;
         stop.Text = "停止"; stop.Size = new Size(104, 34); stop.Enabled = false; stop.Click += delegate { StopWorker(); };
-        actions.Controls.Add(start); actions.Controls.Add(stop); layout.Controls.Add(actions, 0, 3); layout.SetColumnSpan(actions, 2);
-        var urlLabel = new Label { Text = "貼到 ChatGPT 插件的 Server URL", AutoSize = true };
+        setup.Text = "設定連線"; setup.Size = new Size(104, 34); setup.Click += ShowSetup;
+        confirm.Text = "已更新插件"; confirm.Size = new Size(120, 34); confirm.Visible = false;
+        confirm.Click += delegate { try { if (worker != null && !worker.HasExited) { worker.StandardInput.WriteLine("confirm-origin"); worker.StandardInput.Flush(); } } catch { status.Text = "無法儲存確認，請重新啟動服務後再試。"; } };
+        actions.Controls.Add(start); actions.Controls.Add(stop); actions.Controls.Add(setup); actions.Controls.Add(confirm); layout.Controls.Add(actions, 0, 3); layout.SetColumnSpan(actions, 2);
+        var urlLabel = new Label { Text = "固定 Server URL（第一次安裝插件時使用）", AutoSize = true };
         layout.Controls.Add(urlLabel, 0, 4); layout.SetColumnSpan(urlLabel, 2);
         url.ReadOnly = true; url.Dock = DockStyle.Fill; url.Margin = new Padding(0, 2, 8, 5);
         copy.Text = "複製網址"; copy.Dock = DockStyle.Fill; copy.Enabled = false; copy.Margin = new Padding(0, 0, 0, 5);
         copy.Click += delegate { try { Clipboard.SetText(url.Text); status.Text = "網址已複製。"; } catch { status.Text = "無法複製，請選取上方網址手動複製。"; } };
         layout.Controls.Add(url, 0, 5); layout.Controls.Add(copy, 1, 5);
-        status.Text = "按啟動即可開始，不需要選擇專案。"; status.Dock = DockStyle.Fill; status.AutoEllipsis = true;
+        status.Text = "Tailscale 已連線時，按啟動即可開始。專案選填。"; status.Dock = DockStyle.Fill; status.AutoEllipsis = true;
         layout.Controls.Add(status, 0, 6); layout.SetColumnSpan(status, 2);
-        hint.Text = "第一次使用：複製網址，在 ChatGPT 新增個人插件。\n每次重新啟動，網址可能改變，請更新插件的 Server URL。\n使用期間請保留此視窗；關閉時會停止連線。";
+        hint.Text = "第一次使用請先完成 Tailscale Funnel 設定。\n重開程式或電腦後，沿用固定網址，不必重新安裝插件。\n使用期間保留此視窗，可連續交接多個對話。";
         hint.Dock = DockStyle.Fill; hint.ForeColor = Color.DimGray;
         layout.Controls.Add(hint, 0, 7); layout.SetColumnSpan(hint, 2);
         Controls.Add(layout);
@@ -176,8 +182,8 @@ internal sealed class MainForm : Form
 
     private void StartWorker(object sender, EventArgs e)
     {
-        failed = false; start.Enabled = false; copy.Enabled = false; url.Clear();
-        status.Text = "正在啟動，首次連線可能需要一分鐘…";
+        failed = false; start.Enabled = false; copy.Enabled = false; confirm.Visible = false; url.Clear();
+        status.Text = "正在檢查 Tailscale 並啟動本機服務…";
         try
         {
             if (job != null) { job.Dispose(); job = null; }
@@ -186,7 +192,7 @@ internal sealed class MainForm : Form
             var current = worker;
             worker.OutputDataReceived += delegate(object s, DataReceivedEventArgs line) { if (line.Data != null) OnUi(delegate { if (worker == current) Receive(line.Data); }); };
             worker.ErrorDataReceived += delegate(object s, DataReceivedEventArgs line) { /* Errors are reported as structured status messages. */ };
-            worker.Exited += delegate { OnUi(delegate { if (worker == current) { copy.Enabled = false; url.Clear(); stop.Enabled = false; start.Enabled = true; if (!failed) status.Text = "連線已停止，可重新啟動。"; } }); };
+            worker.Exited += delegate { OnUi(delegate { if (worker == current) { copy.Enabled = !String.IsNullOrEmpty(url.Text); stop.Enabled = false; start.Enabled = true; if (!failed) status.Text = "本機服務已停止，固定網址保留；再次啟動即可恢復。"; } }); };
             worker.Start(); job.Add(worker); worker.BeginOutputReadLine(); worker.BeginErrorReadLine(); stop.Enabled = true;
         }
         catch (Exception error) { failed = true; StopWorker(); status.Text = "無法啟動：" + error.Message; }
@@ -198,8 +204,19 @@ internal sealed class MainForm : Form
         {
             var data = Program.Json.Deserialize<Dictionary<string, object>>(line);
             string type = Convert.ToString(data["type"]);
-            if (type == "error") { failed = true; status.Text = Convert.ToString(data["message"]); hint.Text = status.Text + "\n請檢查網路後重新啟動。"; }
-            else if (type == "ready") { url.Text = Convert.ToString(data["serverUrl"]); copy.Enabled = true; status.Text = "已連線，可回到 ChatGPT 使用插件。"; hint.Text = "將上方網址填入 ChatGPT 插件的 Server URL。\nConnection 選 Server URL，Authentication 選 No authentication。\n使用期間請保留此視窗，重新啟動後請確認插件網址。"; }
+            if (type == "error") {
+                failed = true; status.Text = Convert.ToString(data["message"]);
+                string code = data.ContainsKey("code") ? Convert.ToString(data["code"]) : "";
+                hint.Text = status.Text + ((code == "route_missing" || code == "funnel_disabled") ? "\n請點「設定連線」查看第一次設定步驟。" : "\n排除原因後再按啟動，不需刪除重裝插件。");
+            }
+            else if (type == "ready") {
+                url.Text = Convert.ToString(data["serverUrl"]); copy.Enabled = true;
+                bool changed = data.ContainsKey("originChanged") && Convert.ToBoolean(data["originChanged"]);
+                confirm.Visible = changed;
+                status.Text = Convert.ToString(data["message"]);
+                hint.Text = changed ? "Tailscale 裝置名稱或網路已變更，網址與上次不同。\n更新插件後，請按「已更新插件」；確認前會持續提醒。\n也可以恢復原本的 Tailscale 裝置名稱。" : "使用相同網址的插件可繼續使用，不需重新安裝。\n只有第一次安裝插件時需要複製網址。\n停止後重開程式，可在相同網址恢復服務。";
+            }
+            else if (type == "origin_confirmed") { confirm.Visible = false; status.Text = Convert.ToString(data["message"]); hint.Text = "已保存目前固定網址。之後一般重啟不需要更新插件。"; }
             else if (type != "stopped" && data.ContainsKey("message")) status.Text = Convert.ToString(data["message"]);
         }
         catch { failed = true; status.Text = "無法讀取連線狀態，請停止後重試。"; }
@@ -216,12 +233,26 @@ internal sealed class MainForm : Form
         try { if (worker != null && !worker.HasExited) { worker.StandardInput.WriteLine("stop"); worker.StandardInput.Flush(); worker.WaitForExit(3500); } } catch { }
         if (job != null) { job.Dispose(); job = null; }
         if (worker != null) { worker.Dispose(); worker = null; }
-        url.Clear(); copy.Enabled = false; stop.Enabled = false; start.Enabled = true;
-        if (!failed) status.Text = "已停止。";
+        copy.Enabled = !String.IsNullOrEmpty(url.Text); stop.Enabled = false; start.Enabled = true; confirm.Visible = false;
+        if (!failed) status.Text = "本機服務已停止，固定網址保留；再次啟動即可恢復。";
+    }
+
+    private void ShowSetup(object sender, EventArgs e)
+    {
+        MessageBox.Show(this,
+            "若已完成設定，可直接關閉此說明並按「啟動」。\n\n" +
+            "第一次設定：\n1. 確認 Tailscale 已登入，並已啟用 MagicDNS。\n" +
+            "2. 先用 PowerShell 查看 tailscale serve status 與 tailscale funnel status。\n" +
+            "3. 確認整個 443 埠沒有其他服務（包含私人子路徑及 TCP），再於管理員 PowerShell 執行：\n\n" +
+            "tailscale funnel --bg --https=443 http://127.0.0.1:3210\n\n" +
+            "4. 依提示啟用 HTTPS 與 Funnel，再回本程式按啟動。\n" +
+            "5. 第一次把固定 Server URL 加入 ChatGPT 插件。之後不必重裝。\n\n" +
+            "有既有路由時不要覆蓋，也不要執行 reset。Funnel 會公開整個 443 埠的服務，包含原本的私人子路徑。",
+            "Tailscale 固定連線設定", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 }
 
-// Closing the app also cleans up its worker and tunnel, including after a crash.
+// Closing the app cleans up its own worker, including after a crash.
 internal sealed class ChildJob : IDisposable
 {
     private IntPtr handle;

@@ -3,5 +3,5 @@ dist/
 .env
 *.log
 .npm-cache/
-release/
+/release/
 cloudflared.exe

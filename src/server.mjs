@@ -62,7 +62,7 @@ export function createHttpApp(options, { publicOrigin } = {}) {
     next();
   });
   app.use(express.json({ limit: '128kb' }));
-  app.get('/health', (_req, res) => res.json({ status: 'ok', version: VERSION, mode: 'conversation-handoff' }));
+  app.get('/health', (_req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok', version: VERSION, mode: 'conversation-handoff', ...(options.instanceId ? { instanceId: options.instanceId } : {}) }));
   app.post('/mcp', async (req, res) => {
     const server = createMcpServer(options);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

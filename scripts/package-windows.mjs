@@ -22,22 +22,13 @@ const result = await build({
 });
 await copyFile(join(root, 'dist', 'widget.html'), join(payload, 'widget.html'));
 await copyFile(process.execPath, join(payload, 'node.exe'));
-const cloudflared = process.env.CLOUDFLARED_PATH ?? join(root, 'cloudflared.exe');
-await copyFile(cloudflared, join(payload, 'cloudflared.exe'));
-const cloudflaredVersion = execFileSync(cloudflared, ['--version'], { encoding: 'utf8', windowsHide: true }).trim();
-if (!cloudflaredVersion.startsWith('cloudflared version 2026.11.2 ')) throw new Error('此版本封裝使用 cloudflared 2026.11.2，請使用已驗證版本。');
 const nodeVersion = process.versions.node;
 if (!nodeVersion.startsWith('26.')) throw new Error('封裝需要 Node.js 26，以便內附一致的執行環境。');
 
-const notices = [`Chat Codex Switch ${VERSION}`, `Bundled Node.js ${nodeVersion}`, cloudflaredVersion, ''];
-for (const [label, url] of [
-  ['Node.js', `https://raw.githubusercontent.com/nodejs/node/v${nodeVersion}/LICENSE`],
-  ['cloudflared', 'https://raw.githubusercontent.com/cloudflare/cloudflared/2026.11.2/LICENSE'],
-]) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`無法取得 ${label} license: ${response.status}`);
-  notices.push(`===== ${label} =====\n${await response.text()}`);
-}
+const notices = [`Chat Codex Switch ${VERSION}`, `Bundled Node.js ${nodeVersion}`, 'Tailscale is installed separately and is not bundled.', ''];
+const nodeLicense = await readFile(process.env.NODE_LICENSE_PATH ?? join(dirname(process.execPath), 'LICENSE'), 'utf8');
+if (!nodeLicense.startsWith('Node.js is licensed for use as follows:')) throw new Error('請提供此 Node.js 執行環境隨附的 LICENSE。');
+notices.push(`===== Node.js =====\n${nodeLicense}`);
 const packages = new Map();
 for (const source of Object.keys(result.metafile.inputs)) {
   if (!source.includes('node_modules')) continue;
@@ -59,7 +50,7 @@ for (const [dir, pkg] of packages) {
   notices.push(`===== ${pkg.name} ${pkg.version} =====\n${license}`);
 }
 await writeFile(join(payload, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n'));
-const files = ['node.exe', 'cloudflared.exe', 'worker.mjs', 'widget.html', 'THIRD_PARTY_NOTICES.txt'];
+const files = ['node.exe', 'worker.mjs', 'widget.html', 'THIRD_PARTY_NOTICES.txt'];
 const manifest = {};
 for (const name of files) manifest[name] = createHash('sha256').update(await readFile(join(payload, name))).digest('hex');
 await writeFile(join(payload, 'manifest.json'), JSON.stringify(manifest, null, 2));
@@ -74,5 +65,9 @@ execFileSync(csc, ['/nologo', '/target:winexe', '/platform:x64', '/optimize+', `
   ...resources, join(root, 'desktop', 'Launcher.cs')], { cwd: root, windowsHide: true, stdio: 'inherit' });
 await copyFile(join(root, 'README.md'), join(release, 'README.md'));
 await copyFile(join(payload, 'THIRD_PARTY_NOTICES.txt'), join(release, 'THIRD_PARTY_NOTICES.txt'));
-await writeFile(join(release, 'SHA256SUMS.txt'), `${createHash('sha256').update(await readFile(output)).digest('hex')}  ${basename(output)}\n`);
+await copyFile(join(root, 'docs', `release-${VERSION}.md`), join(release, 'RELEASE_NOTES.md'));
+const releaseFiles = [basename(output), 'README.md', 'RELEASE_NOTES.md', 'THIRD_PARTY_NOTICES.txt'];
+const checksums = await Promise.all(releaseFiles.map(async name =>
+  `${createHash('sha256').update(await readFile(join(release, name))).digest('hex')}  ${name}`));
+await writeFile(join(release, 'SHA256SUMS.txt'), checksums.join('\n') + '\n');
 console.log(`Packaged ${VERSION}: ${output}`);
