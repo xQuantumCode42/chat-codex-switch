@@ -109,7 +109,7 @@ internal static class Program
 
     internal static Process CreateWorker(string project, string mode)
     {
-        var info = new ProcessStartInfo(Path.Combine(Assets, "node.exe"));
+        var info = new ProcessStartInfo(NodeRuntime.FindInstalled());
         info.Arguments = Quote(Path.Combine(Assets, "worker.mjs")) + (String.IsNullOrWhiteSpace(project) ? "" : " --project " + Quote(project)) + " --parent " + Process.GetCurrentProcess().Id + " " + mode;
         info.Arguments += " --settings " + Quote(Path.Combine(UserRoot, "connection.json"));
         info.WorkingDirectory = Assets;

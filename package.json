@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Windows ChatGPT conversation handoff feasibility prototype",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
