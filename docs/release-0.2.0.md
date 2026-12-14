@@ -8,7 +8,7 @@
 - 固定網址健康檢查確認本次服務的 instanceId，避免誤將其他服務或快取回應當作啟動成功。同機 MagicDNS 可能直接連至裝置，因此這不是外部公網入口驗證。
 - 每位使用者只保存首次成功或使用者明確確認的 origin，用於偵測主機名稱或 tailnet 變更，不保存專案或摘要。變更提醒持續到使用者確認；診斷模式不修改保存的網址。
 - Launcher 提供一次性設定說明、啟動／停止與複製固定網址；不自動修改 Tailscale 權限或覆蓋路由。
-- EXE 不內附 Node.js、cloudflared 或 Tailscale。使用者自行安裝 Node.js 26 或更新版本；啟動器搜尋標準安裝目錄與 PATH，驗證版本後使用該執行環境。缺少或版本過舊會顯示安裝指引。使用 Windows 內建 .NET Framework 4.x；提供 Windows x64。
+- EXE 不內附 Node.js、cloudflared 或 Tailscale。使用者自行安裝 Node.js 26 或更新版本；啟動器搜尋標準安裝目錄、使用者／系統 PATH 與 fnm 固定安裝目錄，驗證版本後使用該執行環境。fnm 不依賴 PowerShell 或臨時 multishell 路徑，支援 default alias 及已安裝版本回退。缺少或版本過舊會顯示安裝指引。使用 Windows 內建 .NET Framework 4.x；提供 Windows x64。
 
 ## 重建與驗證
 
